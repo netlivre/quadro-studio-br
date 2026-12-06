@@ -1,0 +1,1077 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Quadro Studio BR — Projetos Elétricos NBR 5410</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <style>
+    @media print {
+      body { background: #ffffff !important; color: #0f172a !important; }
+      .no-print { display: none !important; }
+      .print-sheet {
+        break-inside: avoid;
+        page-break-inside: avoid;
+        margin-bottom: 16px !important;
+        box-shadow: none !important;
+        border: 1px solid #cbd5e1 !important;
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 antialiased">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useMemo, useEffect, useRef } = React;
+
+    // Adaptador de ícones Lucide para React em ficheiro único
+    function Icon({ name, className = "w-4 h-4" }) {
+      const ref = useRef(null);
+      useEffect(() => {
+        if (!ref.current || !window.lucide) return;
+        const kebab = name.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
+        const iconDef = window.lucide.icons?.[kebab] || window.lucide[name];
+        if (!iconDef) return;
+        const svg = window.lucide.createElement(iconDef);
+        svg.setAttribute("class", className);
+        ref.current.innerHTML = "";
+        ref.current.appendChild(svg);
+      }, [name, className]);
+      return <span ref={ref} className="inline-flex items-center justify-center shrink-0" />;
+    }
+
+    const SISTEMAS = {
+      "127/220V_MONO": {
+        label: "Monofásico 127V (F+N+T)",
+        tensaoFase: 127,
+        tensaoLinha: 127,
+        fases: ["L1"],
+        neutro: true,
+        terra: true,
+      },
+      "127/220V_BIF": {
+        label: "Bifásico 127/220V (2F+N+T)",
+        tensaoFase: 127,
+        tensaoLinha: 220,
+        fases: ["L1", "L2"],
+        neutro: true,
+        terra: true,
+      },
+      "127/220V_TRI": {
+        label: "Trifásico 127/220V (3F+N+T)",
+        tensaoFase: 127,
+        tensaoLinha: 220,
+        fases: ["L1", "L2", "L3"],
+        neutro: true,
+        terra: true,
+      },
+      "220/380V_TRI": {
+        label: "Trifásico 220/380V (3F+N+T)",
+        tensaoFase: 220,
+        tensaoLinha: 380,
+        fases: ["L1", "L2", "L3"],
+        neutro: true,
+        terra: true,
+      },
+    };
+
+    const COR_FASE = {
+      L1: "#dc2626",
+      L2: "#2563eb",
+      L3: "#7c3aed",
+      N: "#0284c7",
+      PE: "#16a34a",
+    };
+
+    const POLOS_OPCOES = [1, 2, 3, 4];
+    const CORRENTES_OPCOES = [10, 16, 20, 25, 32, 40, 50, 63, 70, 80, 100];
+    const BITOLAS_OPCOES = ["1,5", "2,5", "4,0", "6,0", "10,0", "16,0", "25,0"];
+
+    function sugerirCorrente(potenciaW, tensaoV, polos) {
+      if (!potenciaW || !tensaoV) return 16;
+      const corrente = polos === 3 ? potenciaW / (Math.sqrt(3) * tensaoV) : potenciaW / tensaoV;
+      const calculada = corrente * 1.15;
+      return CORRENTES_OPCOES.find((c) => c >= calculada) || 100;
+    }
+
+    function sugerirBitola(correnteA) {
+      if (correnteA <= 16) return "2,5";
+      if (correnteA <= 25) return "4,0";
+      if (correnteA <= 36) return "6,0";
+      if (correnteA <= 50) return "10,0";
+      if (correnteA <= 68) return "16,0";
+      return "25,0";
+    }
+
+    function adaptarDispositivosAoSistema(sistemaKey, geral, dps, idr, circuitos) {
+      const sys = SISTEMAS[sistemaKey] || SISTEMAS["127/220V_BIF"];
+      const isMono127 = sistemaKey === "127/220V_MONO";
+      const numFases = sys.fases.length;
+
+      const novoPolosGeral = isMono127 ? 1 : numFases === 2 ? 2 : 3;
+      const novoGeral = {
+        ...geral,
+        polos: novoPolosGeral,
+        modulos: novoPolosGeral,
+      };
+
+      const novoPolosDps = isMono127 ? 2 : numFases === 2 ? 3 : 4;
+      const novoDps = {
+        ...dps,
+        polos: novoPolosDps,
+        modulos: novoPolosDps,
+        descricao: isMono127
+          ? "DPS Classe II 20kA 175V (F+N)"
+          : `DPS Classe II 20kA 175V (${numFases}F+N)`,
+      };
+
+      const novoPolosIdr = isMono127 ? 2 : 4;
+      const novoIdr = {
+        ...idr,
+        polos: novoPolosIdr,
+        modulos: novoPolosIdr,
+      };
+
+      const novosCircuitos = circuitos.map((c, idx) => {
+        if (isMono127) {
+          const tensao = 127;
+          const corrente = sugerirCorrente(c.potenciaW, tensao, 1);
+          return {
+            ...c,
+            polos: 1,
+            modulos: 1,
+            tensao,
+            fase: "L1",
+            corrente,
+            bitola: c.tipo === "Iluminação" ? "1,5" : sugerirBitola(corrente),
+          };
+        }
+        const era2P = c.polos >= 2;
+        const polos = era2P ? 2 : 1;
+        const tensao = polos === 2 ? sys.tensaoLinha : sys.tensaoFase;
+        const corrente = sugerirCorrente(c.potenciaW, tensao, polos);
+        const fase = polos === 2 ? "L1+L2" : sys.fases[idx % sys.fases.length];
+        return {
+          ...c,
+          polos,
+          modulos: polos,
+          tensao,
+          fase,
+          corrente,
+          bitola: c.tipo === "Iluminação" ? "1,5" : sugerirBitola(corrente),
+        };
+      });
+
+      return { novoGeral, novoDps, novoIdr, novosCircuitos };
+    }
+
+    const ESTADO_INICIAL = {
+      empresa: "Eletro Souza",
+      contato: "(19) 99999-0000",
+      projetoTitulo: "Exemplo — Casa 127/220 V com chuveiro e cooktop (NBR 5410)",
+      cliente: "Família Souza",
+      endereco: "Rua das Flores 120, Campinas - SP",
+      data: "25/11/2026",
+      sistema: "127/220V_BIF",
+      modulosQuadro: 24,
+      colunasPorLinha: 12,
+      geral: {
+        codigo: "DG",
+        descricao: "Disjuntor Geral DIN",
+        polos: 2,
+        corrente: 63,
+        curva: "C",
+        modulos: 2,
+      },
+      dps: {
+        ativo: true,
+        codigo: "DPS",
+        descricao: "DPS Classe II 20kA 175V (2F+N)",
+        polos: 3,
+        corrente: 20,
+        modulos: 3,
+      },
+      idr: {
+        ativo: true,
+        codigo: "IDR",
+        descricao: "IDR Tetrapolar 30mA",
+        polos: 4,
+        corrente: 63,
+        sensibilidadeMa: 30,
+        modulos: 4,
+      },
+      circuitos: [
+        { id: "C1", nome: "Iluminação Social", tipo: "Iluminação", polos: 1, corrente: 10, curva: "B", potenciaW: 800, tensao: 127, fase: "L1", bitola: "1,5", modulos: 1, comIdr: true },
+        { id: "C2", nome: "Iluminação Dormitórios", tipo: "Iluminação", polos: 1, corrente: 10, curva: "B", potenciaW: 700, tensao: 127, fase: "L2", bitola: "1,5", modulos: 1, comIdr: true },
+        { id: "C3", nome: "TUG Sala / Escritório", tipo: "TUG", polos: 1, corrente: 20, curva: "C", potenciaW: 1800, tensao: 127, fase: "L1", bitola: "2,5", modulos: 1, comIdr: true },
+        { id: "C4", nome: "TUG Cozinha Bancada", tipo: "TUG", polos: 1, corrente: 20, curva: "C", potenciaW: 2100, tensao: 127, fase: "L2", bitola: "2,5", modulos: 1, comIdr: true },
+        { id: "C5", nome: "TUG Lavanderia", tipo: "TUG", polos: 1, corrente: 20, curva: "C", potenciaW: 1600, tensao: 127, fase: "L1", bitola: "2,5", modulos: 1, comIdr: true },
+        { id: "C6", nome: "Chuveiro Suíte", tipo: "Chuveiro", polos: 2, corrente: 32, curva: "C", potenciaW: 5500, tensao: 220, fase: "L1+L2", bitola: "4,0", modulos: 2, comIdr: true },
+        { id: "C7", nome: "Cooktop 4 Bocas", tipo: "Cooktop", polos: 2, corrente: 25, curva: "C", potenciaW: 3600, tensao: 220, fase: "L1+L2", bitola: "4,0", modulos: 2, comIdr: true },
+      ],
+    };
+
+    function DisjuntorDIN({ polos = 1, corrente = 16, curva = "C", label = "C1", corAlavanca = "#1e293b", tipo = "DJ", sistemaKey = "127/220V_BIF" }) {
+      const largura = polos * 18;
+      const isMono127 = sistemaKey === "127/220V_MONO";
+      const coresFase = isMono127 ? ["#dc2626"] : ["#dc2626", "#2563eb", "#7c3aed"];
+
+      return (
+        <div
+          className="inline-flex flex-col items-center select-none shrink-0"
+          style={{ width: `${largura}px` }}
+          title={`${label} — ${polos}P ${curva}${corrente}A`}
+        >
+          <div className="w-full flex justify-around px-0.5 mb-0.5">
+            {Array.from({ length: polos }).map((_, i) => {
+              const corFio =
+                tipo === "DPS" && i === polos - 1
+                  ? "#0284c7"
+                  : coresFase[i % coresFase.length];
+              return (
+                <span
+                  key={i}
+                  className="w-1.5 h-2 rounded-t-sm"
+                  style={{ backgroundColor: corFio }}
+                />
+              );
+            })}
+          </div>
+          <div
+            className="w-full h-14 bg-white border border-slate-400 rounded-[2px] shadow-xs flex flex-col justify-between p-0.5 relative"
+          >
+            <div className="text-[7px] font-bold text-center leading-none text-slate-700 tracking-tighter">
+              {tipo === "DPS" ? "DPS" : tipo === "IDR" ? "IDR" : `${curva}${corrente}`}
+            </div>
+            <div className="flex justify-around items-center my-auto px-0.5">
+              {Array.from({ length: polos }).map((_, i) => (
+                <div
+                  key={i}
+                  className="w-2.5 h-4 rounded-[1px] border border-slate-700 shadow-inner"
+                  style={{
+                    backgroundColor: tipo === "DPS" ? "#0284c7" : corAlavanca,
+                  }}
+                />
+              ))}
+            </div>
+            <div className="text-[7px] font-semibold text-center leading-none text-slate-600 truncate">
+              {label}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function QuadroVisual({ data, modo = "frontal" }) {
+      const sys = SISTEMAS[data.sistema] || SISTEMAS["127/220V_BIF"];
+      const isMono127 = data.sistema === "127/220V_MONO";
+      const colunas = data.colunasPorLinha || 12;
+      const totalModulos = data.modulosQuadro || 24;
+      const numTrilhos = Math.max(2, Math.ceil(totalModulos / colunas));
+
+      const itensBrutos = [];
+      itensBrutos.push({
+        kind: "DJ",
+        polos: data.geral.polos,
+        corrente: data.geral.corrente,
+        curva: data.geral.curva,
+        label: data.geral.codigo || "DG",
+        corAlavanca: "#0f172a",
+      });
+      if (data.dps.ativo) {
+        itensBrutos.push({
+          kind: "DPS",
+          polos: data.dps.polos,
+          corrente: data.dps.corrente,
+          curva: "C",
+          label: data.dps.codigo || "DPS",
+          corAlavanca: "#0284c7",
+        });
+      }
+      if (data.idr.ativo) {
+        itensBrutos.push({
+          kind: "IDR",
+          polos: data.idr.polos,
+          corrente: data.idr.corrente,
+          curva: "AC",
+          label: data.idr.codigo || "IDR",
+          corAlavanca: "#dc2626",
+        });
+      }
+      data.circuitos.forEach((c) => {
+        itensBrutos.push({
+          kind: "DJ",
+          polos: c.polos,
+          corrente: c.corrente,
+          curva: c.curva,
+          label: c.id,
+          corAlavanca: c.polos >= 2 ? "#b91c1c" : "#1e293b",
+        });
+      });
+
+      const trilhos = Array.from({ length: numTrilhos }, () => []);
+      let trilhoAtual = 0;
+      let ocupacaoAtual = 0;
+
+      itensBrutos.forEach((item) => {
+        if (ocupacaoAtual + item.polos > colunas && trilhoAtual < numTrilhos - 1) {
+          trilhoAtual += 1;
+          ocupacaoAtual = 0;
+        }
+        trilhos[trilhoAtual].push(item);
+        ocupacaoAtual += item.polos;
+      });
+
+      const larguraMm = colunas * 18 + 48;
+      const alturaMm = numTrilhos * 105 + 60;
+
+      return (
+        <div className="w-full bg-slate-100 border-2 border-slate-300 rounded-lg p-3 text-slate-900">
+          {modo === "fiacao" && (
+            <div className="flex items-center justify-between text-[11px] font-mono text-slate-600 mb-2 px-1">
+              <span>← {larguraMm} mm →</span>
+              <span className="font-sans font-semibold text-slate-800">
+                Sistema: {sys.label}
+              </span>
+              <span>↕ {alturaMm} mm</span>
+            </div>
+          )}
+
+          <div className="bg-white border-2 border-slate-400 rounded-md p-3 shadow-inner space-y-3">
+            {modo === "fiacao" && (
+              <div className="grid grid-cols-2 gap-2 pb-2 border-b border-dashed border-slate-300 text-[10px]">
+                <div className="flex items-center gap-1.5 bg-sky-50 border border-sky-200 rounded px-2 py-1">
+                  <span className="w-2.5 h-2.5 rounded-full bg-sky-600 inline-block" />
+                  <span className="font-semibold text-sky-900">Barramento Neutro (N)</span>
+                </div>
+                <div className="flex items-center gap-1.5 bg-emerald-50 border border-emerald-200 rounded px-2 py-1">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-600 inline-block" />
+                  <span className="font-semibold text-emerald-900">Barramento Terra (PE)</span>
+                </div>
+              </div>
+            )}
+
+            {trilhos.map((lista, idx) => {
+              const usados = lista.reduce((acc, it) => acc + it.polos, 0);
+              const livres = Math.max(0, colunas - usados);
+              return (
+                <div
+                  key={idx}
+                  className="relative bg-slate-50 border border-slate-300 rounded px-2 pt-3 pb-2"
+                >
+                  <div className="w-full h-1.5 bg-slate-400/70 rounded-full mb-1.5" />
+                  <div className="flex items-end gap-0.5 min-h-[68px] overflow-x-auto pb-1">
+                    {lista.map((item, i) => (
+                      <DisjuntorDIN
+                        key={`${idx}-${i}-${item.label}`}
+                        polos={item.polos}
+                        corrente={item.corrente}
+                        curva={item.curva}
+                        label={item.label}
+                        corAlavanca={item.corAlavanca}
+                        tipo={item.kind}
+                        sistemaKey={data.sistema}
+                      />
+                    ))}
+                    {livres > 0 && (
+                      <div
+                        className="h-14 border border-dashed border-slate-300 rounded-[2px] flex items-center justify-center text-[9px] text-slate-400 shrink-0"
+                        style={{ width: `${livres * 18}px` }}
+                      >
+                        {livres} mod
+                      </div>
+                    )}
+                  </div>
+                  <div className="mt-1 flex items-center justify-between text-[9px] text-slate-500">
+                    <span>Trilho DIN {idx + 1}</span>
+                    <span>
+                      {usados}/{colunas} módulos ({isMono127 ? "127V • L1" : sys.fases.join(" · ")})
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    function DiagramaUnifilar({ data, potenciaTotalW }) {
+      const sys = SISTEMAS[data.sistema] || SISTEMAS["127/220V_BIF"];
+      const isMono127 = data.sistema === "127/220V_MONO";
+
+      return (
+        <div className="bg-white text-slate-900 rounded-lg border border-slate-200 p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+            <div>
+              <h4 className="font-bold text-sm text-slate-900">
+                Diagrama Unifilar — Padrão ABNT NBR 5410
+              </h4>
+              <p className="text-xs text-slate-500">
+                Rede: {sys.label} • Potência Instalada: {(potenciaTotalW / 1000).toFixed(2)} kW
+              </p>
+            </div>
+            <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200">
+              {isMono127 ? "ESQUEMA MONOFÁSICO 127V" : `ESQUEMA ${sys.fases.join(" + ")}`}
+            </span>
+          </div>
+
+          <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 font-mono text-xs space-y-2 overflow-x-auto">
+            <div className="flex items-center gap-2">
+              <span className="px-2 py-0.5 rounded bg-slate-900 text-white font-bold">ENTRADA</span>
+              <span>
+                {sys.fases.join(" + ")} {data.dps.ativo ? "+ N + PE" : ""} →{" "}
+                <strong>
+                  DG {data.geral.polos}P {data.geral.curva}
+                  {data.geral.corrente}A
+                </strong>
+              </span>
+            </div>
+            {data.dps.ativo && (
+              <div className="flex items-center gap-2 pl-4 text-sky-800">
+                <span>└─</span>
+                <span>
+                  <strong>{data.dps.codigo}</strong> ({data.dps.polos}P • {data.dps.corrente}kA) → PE
+                </span>
+              </div>
+            )}
+            {data.idr.ativo && (
+              <div className="flex items-center gap-2 pl-4 text-rose-800">
+                <span>└─</span>
+                <span>
+                  <strong>{data.idr.codigo}</strong> ({data.idr.polos}P • {data.idr.corrente}A / {data.idr.sensibilidadeMa}mA)
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-100 text-slate-700 border-b border-slate-300">
+                  <th className="py-2 px-2">Circ.</th>
+                  <th className="py-2 px-2">Descrição</th>
+                  <th className="py-2 px-2">Proteção</th>
+                  <th className="py-2 px-2">Fase / Tensão</th>
+                  <th className="py-2 px-2">Cabo</th>
+                  <th className="py-2 px-2 text-right">Potência</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {data.circuitos.map((c) => (
+                  <tr key={c.id} className="hover:bg-slate-50">
+                    <td className="py-1.5 px-2 font-bold text-slate-900">{c.id}</td>
+                    <td className="py-1.5 px-2">{c.nome}</td>
+                    <td className="py-1.5 px-2 font-mono">
+                      {c.polos}P {c.curva}
+                      {c.corrente}A
+                    </td>
+                    <td className="py-1.5 px-2">
+                      <span className="font-semibold">{c.fase}</span> ({c.tensao}V)
+                    </td>
+                    <td className="py-1.5 px-2 font-mono">{c.bitola} mm²</td>
+                    <td className="py-1.5 px-2 text-right font-semibold">{c.potenciaW} W</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      );
+    }
+
+    function ListaMateriais({ data }) {
+      const itens = useMemo(() => {
+        const mapa = new Map();
+        const addItem = (chave, descricao, qtd, unidade) => {
+          const atual = mapa.get(chave);
+          if (atual) {
+            atual.qtd += qtd;
+          } else {
+            mapa.set(chave, { descricao, qtd, unidade });
+          }
+        };
+
+        addItem(
+          `quadro-${data.modulosQuadro}`,
+          `Quadro de Distribuição Embutir/Sobrepor DIN ${data.modulosQuadro} Módulos`,
+          1,
+          "un"
+        );
+        addItem(
+          `dg-${data.geral.polos}-${data.geral.curva}-${data.geral.corrente}`,
+          `Disjuntor Geral DIN ${data.geral.polos} Polo(s) Curva ${data.geral.curva} ${data.geral.corrente}A`,
+          1,
+          "un"
+        );
+
+        if (data.dps.ativo) {
+          addItem(
+            `dps-${data.dps.polos}-${data.dps.corrente}`,
+            `${data.dps.descricao} (${data.dps.polos} polos)`,
+            1,
+            "un"
+          );
+        }
+
+        if (data.idr.ativo) {
+          addItem(
+            `idr-${data.idr.polos}-${data.idr.corrente}-${data.idr.sensibilidadeMa}`,
+            `Interruptor Diferencial Residual IDR ${data.idr.polos}P ${data.idr.corrente}A ${data.idr.sensibilidadeMa}mA`,
+            1,
+            "un"
+          );
+        }
+
+        data.circuitos.forEach((c) => {
+          addItem(
+            `dj-${c.polos}-${c.curva}-${c.corrente}`,
+            `Disjuntor DIN ${c.polos} Polo(s) Curva ${c.curva} ${c.corrente}A`,
+            1,
+            "un"
+          );
+          const condutores = c.polos >= 2 ? c.polos + 1 : 3;
+          addItem(
+            `cabo-${c.bitola}`,
+            `Cabo Flexível Isolação 750V ${c.bitola} mm² (estimativa ${condutores} cond./circ.)`,
+            15,
+            "m"
+          );
+        });
+
+        return Array.from(mapa.values());
+      }, [data]);
+
+      return (
+        <div className="bg-white text-slate-900 rounded-lg border border-slate-200 p-4 space-y-3">
+          <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+            <div>
+              <h4 className="font-bold text-sm text-slate-900">Lista de Materiais (BOM)</h4>
+              <p className="text-xs text-slate-500">Quantitativo consolidado automaticamente</p>
+            </div>
+            <span className="text-xs font-semibold text-slate-600">{itens.length} itens</span>
+          </div>
+
+          <div className="divide-y divide-slate-200 text-xs">
+            {itens.map((item, idx) => (
+              <div key={idx} className="py-2 flex items-center justify-between gap-3">
+                <span className="text-slate-800">{item.descricao}</span>
+                <span className="font-mono font-bold text-slate-900 bg-slate-100 px-2 py-0.5 rounded shrink-0">
+                  {item.qtd} {item.unidade}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    function App() {
+      const [aba, setAba] = useState("visualizar");
+      const [data, setData] = useState(ESTADO_INICIAL);
+      const [avisoSistema, setAvisoSistema] = useState("");
+
+      const sysAtual = SISTEMAS[data.sistema] || SISTEMAS["127/220V_BIF"];
+      const isMono127 = data.sistema === "127/220V_MONO";
+
+      const potenciaTotalW = useMemo(
+        () => data.circuitos.reduce((acc, c) => acc + (Number(c.potenciaW) || 0), 0),
+        [data.circuitos]
+      );
+
+      const modulosOcupados = useMemo(() => {
+        const prot =
+          (data.geral.modulos || data.geral.polos) +
+          (data.dps.ativo ? data.dps.modulos || data.dps.polos : 0) +
+          (data.idr.ativo ? data.idr.modulos || data.idr.polos : 0);
+        const circ = data.circuitos.reduce((acc, c) => acc + (c.modulos || c.polos), 0);
+        return prot + circ;
+      }, [data]);
+
+      const alterarSistema = (novoSistemaKey) => {
+        setData((prev) => {
+          const { novoGeral, novoDps, novoIdr, novosCircuitos } = adaptarDispositivosAoSistema(
+            novoSistemaKey,
+            prev.geral,
+            prev.dps,
+            prev.idr,
+            prev.circuitos
+          );
+          return {
+            ...prev,
+            sistema: novoSistemaKey,
+            geral: novoGeral,
+            dps: novoDps,
+            idr: novoIdr,
+            circuitos: novosCircuitos,
+          };
+        });
+        const nomeSys = SISTEMAS[novoSistemaKey]?.label || novoSistemaKey;
+        setAvisoSistema(`Quadro atualizado para ${nomeSys}: proteções e circuitos ajustados.`);
+      };
+
+      const adicionarCircuito = () => {
+        setData((prev) => {
+          const idx = prev.circuitos.length;
+          const novoId = `C${idx + 1}`;
+          const mono = prev.sistema === "127/220V_MONO";
+          const s = SISTEMAS[prev.sistema] || SISTEMAS["127/220V_BIF"];
+          const polos = 1;
+          const tensao = mono ? 127 : s.tensaoFase;
+          const fase = mono ? "L1" : s.fases[idx % s.fases.length];
+          const potenciaW = 1200;
+          const corrente = sugerirCorrente(potenciaW, tensao, polos);
+          return {
+            ...prev,
+            circuitos: [
+              ...prev.circuitos,
+              {
+                id: novoId,
+                nome: `Circuito ${novoId}`,
+                tipo: "TUG",
+                polos,
+                corrente,
+                curva: "C",
+                potenciaW,
+                tensao,
+                fase,
+                bitola: sugerirBitola(corrente),
+                modulos: polos,
+                comIdr: true,
+              },
+            ],
+          };
+        });
+      };
+
+      const atualizarCircuito = (id, patch) => {
+        setData((prev) => ({
+          ...prev,
+          circuitos: prev.circuitos.map((c) => {
+            if (c.id !== id) return c;
+            const atualizado = { ...c, ...patch };
+            if (prev.sistema === "127/220V_MONO") {
+              atualizado.polos = 1;
+              atualizado.modulos = 1;
+              atualizado.tensao = 127;
+              atualizado.fase = "L1";
+            } else if ("polos" in patch) {
+              const s = SISTEMAS[prev.sistema] || SISTEMAS["127/220V_BIF"];
+              atualizado.modulos = patch.polos;
+              atualizado.tensao = patch.polos >= 2 ? s.tensaoLinha : s.tensaoFase;
+              if (patch.polos >= 2) {
+                atualizado.fase = "L1+L2";
+              } else if (atualizado.fase.includes("+")) {
+                atualizado.fase = s.fases[0];
+              }
+            }
+            return atualizado;
+          }),
+        }));
+      };
+
+      const removerCircuito = (id) => {
+        setData((prev) => ({
+          ...prev,
+          circuitos: prev.circuitos.filter((c) => c.id !== id),
+        }));
+      };
+
+      const enviarWhatsApp = () => {
+        const linhas = [
+          `*${data.empresa}* — Proposta de Quadro Elétrico (NBR 5410)`,
+          `Projeto: ${data.projetoTitulo}`,
+          `Cliente: ${data.cliente}`,
+          `Sistema: ${sysAtual.label}`,
+          `Potência instalada: ${(potenciaTotalW / 1000).toFixed(2)} kW`,
+          `Circuitos: ${data.circuitos.length} | Módulos: ${modulosOcupados}/${data.modulosQuadro}`,
+          "",
+          ...data.circuitos.map(
+            (c) => `• ${c.id} (${c.nome}): ${c.polos}P ${c.curva}${c.corrente}A • ${c.fase} • ${c.potenciaW}W`
+          ),
+        ];
+        const url = `https://wa.me/?text=${encodeURIComponent(linhas.join("\n"))}`;
+        window.open(url, "_blank", "noopener,noreferrer");
+      };
+
+      return (
+        <div className="min-h-screen bg-slate-950 text-slate-100 pb-24">
+          <header className="sticky top-0 z-30 bg-slate-900/95 backdrop-blur border-b border-slate-800 px-4 py-3 no-print">
+            <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-lg bg-blue-600 flex items-center justify-center font-bold text-white shadow">
+                  <Icon name="Zap" className="w-5 h-5" />
+                </div>
+                <div>
+                  <h1 className="font-bold text-base leading-tight text-white">Quadro Studio BR</h1>
+                  <p className="text-[11px] text-slate-400">Projetos Elétricos • NBR 5410</p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1 bg-slate-800 p-1 rounded-lg">
+                <button
+                  onClick={() => setAba("visualizar")}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition ${
+                    aba === "visualizar"
+                      ? "bg-blue-600 text-white shadow"
+                      : "text-slate-300 hover:text-white"
+                  }`}
+                >
+                  Visualizar Proposta
+                </button>
+                <button
+                  onClick={() => setAba("editar")}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition ${
+                    aba === "editar"
+                      ? "bg-blue-600 text-white shadow"
+                      : "text-slate-300 hover:text-white"
+                  }`}
+                >
+                  Editar ({data.circuitos.length})
+                </button>
+              </div>
+            </div>
+          </header>
+
+          <main className="max-w-5xl mx-auto px-4 pt-5 space-y-6">
+            {avisoSistema && (
+              <div className="bg-emerald-950/70 border border-emerald-700/60 text-emerald-200 text-xs rounded-lg px-3.5 py-2.5 flex items-center justify-between gap-2 no-print">
+                <span>{avisoSistema}</span>
+                <button
+                  onClick={() => setAvisoSistema("")}
+                  className="text-emerald-300 hover:text-white font-bold"
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
+            {aba === "visualizar" ? (
+              <div className="space-y-6">
+                {/* 1. Capa */}
+                <section className="print-sheet rounded-xl overflow-hidden shadow-xl border border-slate-800 grid grid-cols-1 md:grid-cols-12">
+                  <div className="md:col-span-6 bg-[#07132b] text-white p-6 flex flex-col justify-between space-y-6">
+                    <div className="space-y-3">
+                      <p className="text-xs font-bold uppercase tracking-widest text-sky-400">
+                        {data.empresa}
+                      </p>
+                      <span className="inline-block text-[10px] font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded bg-blue-900/80 text-sky-200 border border-sky-700/50">
+                        Proposta Técnica
+                      </span>
+                      <h2 className="text-2xl font-extrabold leading-tight">Quadro elétrico</h2>
+                      <p className="text-xs text-slate-300">{data.projetoTitulo}</p>
+
+                      <div className="pt-2 text-xs space-y-0.5 text-slate-200">
+                        <p className="font-bold text-white">{data.cliente}</p>
+                        <p className="text-slate-400">{data.endereco}</p>
+                        <p className="text-slate-400">{data.data}</p>
+                      </div>
+
+                      <ul className="pt-2 space-y-1 text-xs text-sky-200">
+                        <li>• Frente do quadro</li>
+                        <li>• Layout e fiação</li>
+                        <li>• Diagrama unifilar</li>
+                        <li>• Lista de materiais</li>
+                      </ul>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2.5 pt-2">
+                      <div className="bg-slate-900/90 border border-slate-700/80 rounded-lg p-2.5">
+                        <div className="text-[10px] uppercase text-slate-400">Sistema</div>
+                        <div className="text-xs font-bold text-white mt-0.5">
+                          {isMono127 ? "127 V Mono" : sysAtual.tensaoLinha + " V"}
+                        </div>
+                      </div>
+                      <div className="bg-slate-900/90 border border-slate-700/80 rounded-lg p-2.5">
+                        <div className="text-[10px] uppercase text-slate-400">Potência</div>
+                        <div className="text-xs font-bold text-white mt-0.5">
+                          {(potenciaTotalW / 1000).toFixed(1)} kW
+                        </div>
+                      </div>
+                      <div className="bg-slate-900/90 border border-slate-700/80 rounded-lg p-2.5">
+                        <div className="text-[10px] uppercase text-slate-400">Circuitos</div>
+                        <div className="text-xs font-bold text-white mt-0.5">
+                          {data.circuitos.length}
+                        </div>
+                      </div>
+                      <div className="bg-slate-900/90 border border-slate-700/80 rounded-lg p-2.5">
+                        <div className="text-[10px] uppercase text-slate-400">Módulos</div>
+                        <div className="text-xs font-bold text-white mt-0.5">
+                          {modulosOcupados}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="md:col-span-6 bg-white p-6 flex flex-col justify-center">
+                    <QuadroVisual data={data} modo="frontal" />
+                  </div>
+                </section>
+
+                {/* 2. Frente do quadro */}
+                <section className="print-sheet bg-[#07132b] text-white rounded-xl p-6 shadow-xl border border-slate-800 space-y-4">
+                  <div>
+                    <span className="text-xs font-semibold text-sky-400">2. Frente do quadro</span>
+                    <h3 className="text-lg font-bold tracking-wide">QUADRO ELÉTRICO</h3>
+                    <p className="text-xs text-slate-400">Vista frontal • {sysAtual.label}</p>
+                  </div>
+                  <QuadroVisual data={data} modo="frontal" />
+                </section>
+
+                {/* 3. Layout e fiação */}
+                <section className="print-sheet bg-white text-slate-900 rounded-xl p-6 shadow-xl border border-slate-200 space-y-4">
+                  <div>
+                    <span className="text-xs font-semibold text-blue-700">3. Layout e fiação</span>
+                    <h3 className="text-lg font-bold">Dimensões, Trilhos e Condutores</h3>
+                  </div>
+                  <QuadroVisual data={data} modo="fiacao" />
+                </section>
+
+                {/* 4. Diagrama unifilar */}
+                <section className="print-sheet">
+                  <DiagramaUnifilar data={data} potenciaTotalW={potenciaTotalW} />
+                </section>
+
+                {/* 5. Lista de materiais */}
+                <section className="print-sheet">
+                  <ListaMateriais data={data} />
+                </section>
+              </div>
+            ) : (
+              <div className="space-y-6">
+                {/* Configuração Geral e Sistema de Alimentação */}
+                <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+                  <h2 className="text-base font-bold text-white">Sistema de Alimentação e Quadro</h2>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">
+                        Sistema de Alimentação
+                      </label>
+                      <select
+                        value={data.sistema}
+                        onChange={(e) => alterarSistema(e.target.value)}
+                        className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
+                      >
+                        {Object.entries(SISTEMAS).map(([key, cfg]) => (
+                          <option key={key} value={key}>
+                            {cfg.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">
+                        Capacidade do Quadro (Módulos DIN)
+                      </label>
+                      <select
+                        value={data.modulosQuadro}
+                        onChange={(e) =>
+                          setData((prev) => ({ ...prev, modulosQuadro: Number(e.target.value) }))
+                        }
+                        className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
+                      >
+                        {[12, 16, 24, 36, 48].map((m) => (
+                          <option key={m} value={m}>
+                            {m} Módulos
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">
+                        Disjuntor Geral (A)
+                      </label>
+                      <select
+                        value={data.geral.corrente}
+                        onChange={(e) =>
+                          setData((prev) => ({
+                            ...prev,
+                            geral: { ...prev.geral, corrente: Number(e.target.value) },
+                          }))
+                        }
+                        className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
+                      >
+                        {CORRENTES_OPCOES.map((a) => (
+                          <option key={a} value={a}>
+                            {data.geral.polos}P • Curva {data.geral.curva} {a}A
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">Empresa / Profissional</label>
+                      <input
+                        type="text"
+                        value={data.empresa}
+                        onChange={(e) => setData((prev) => ({ ...prev, empresa: e.target.value }))}
+                        className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">Cliente</label>
+                      <input
+                        type="text"
+                        value={data.cliente}
+                        onChange={(e) => setData((prev) => ({ ...prev, cliente: e.target.value }))}
+                        className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">Título do Projeto</label>
+                      <input
+                        type="text"
+                        value={data.projetoTitulo}
+                        onChange={(e) =>
+                          setData((prev) => ({ ...prev, projetoTitulo: e.target.value }))
+                        }
+                        className="w-full bg-slate-800 border border-slate-700 rounded-lg px-3 py-2 text-sm text-white"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Circuitos */}
+                <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h2 className="text-base font-bold text-white">Circuitos Terminais</h2>
+                      <p className="text-xs text-slate-400">
+                        {isMono127
+                          ? "Em 127V Monofásico, os circuitos operam em 1 polo (127V • L1)."
+                          : "Ajuste polos, corrente, fase e potência de cada circuito."}
+                      </p>
+                    </div>
+                    <button
+                      onClick={adicionarCircuito}
+                      className="px-3.5 py-2 rounded-lg bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white flex items-center gap-1.5"
+                    >
+                      <Icon name="Plus" className="w-4 h-4" />
+                      Adicionar Circuito
+                    </button>
+                  </div>
+
+                  <div className="space-y-3">
+                    {data.circuitos.map((c) => (
+                      <div
+                        key={c.id}
+                        className="bg-slate-800/80 border border-slate-700 rounded-lg p-3.5 grid grid-cols-2 sm:grid-cols-6 gap-3 items-end"
+                      >
+                        <div className="col-span-2 sm:col-span-2">
+                          <label className="block text-[11px] text-slate-400 mb-1">
+                            {c.id} — Descrição
+                          </label>
+                          <input
+                            type="text"
+                            value={c.nome}
+                            onChange={(e) => atualizarCircuito(c.id, { nome: e.target.value })}
+                            className="w-full bg-slate-900 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Polos</label>
+                          <select
+                            disabled={isMono127}
+                            value={c.polos}
+                            onChange={(e) =>
+                              atualizarCircuito(c.id, { polos: Number(e.target.value) })
+                            }
+                            className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-xs text-white disabled:opacity-60"
+                          >
+                            {[1, 2, 3].map((p) => (
+                              <option key={p} value={p}>
+                                {p}P ({p === 1 ? `${sysAtual.tensaoFase}V` : `${sysAtual.tensaoLinha}V`})
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Disjuntor</label>
+                          <select
+                            value={c.corrente}
+                            onChange={(e) =>
+                              atualizarCircuito(c.id, { corrente: Number(e.target.value) })
+                            }
+                            className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-xs text-white"
+                          >
+                            {CORRENTES_OPCOES.map((a) => (
+                              <option key={a} value={a}>
+                                {c.curva}
+                                {a}A
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] text-slate-400 mb-1">Potência (W)</label>
+                          <input
+                            type="number"
+                            value={c.potenciaW}
+                            onChange={(e) =>
+                              atualizarCircuito(c.id, { potenciaW: Number(e.target.value) })
+                            }
+                            className="w-full bg-slate-900 border border-slate-700 rounded px-2 py-1.5 text-xs text-white"
+                          />
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-mono text-slate-300">{c.fase}</span>
+                          <button
+                            onClick={() => removerCircuito(c.id)}
+                            className="px-2.5 py-1.5 rounded bg-rose-950 hover:bg-rose-900 text-rose-200 border border-rose-800 text-xs"
+                            title="Remover circuito"
+                          >
+                            Excluir
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </main>
+
+          {/* Barra inferior fixa */}
+          <div className="fixed bottom-0 inset-x-0 bg-slate-900/95 backdrop-blur border-t border-slate-800 px-4 py-3 z-30 no-print">
+            <div className="max-w-5xl mx-auto flex items-center justify-between gap-2">
+              <button
+                onClick={enviarWhatsApp}
+                className="flex-1 py-2.5 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-2"
+              >
+                <Icon name="MessageCircle" className="w-4 h-4" />
+                WhatsApp
+              </button>
+              <button
+                onClick={() => {
+                  setAba("visualizar");
+                  setTimeout(() => window.print(), 150);
+                }}
+                className="flex-1 py-2.5 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold flex items-center justify-center gap-2"
+              >
+                <Icon name="FileDown" className="w-4 h-4" />
+                PDF
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+  </script>
+</body>
+</html>
